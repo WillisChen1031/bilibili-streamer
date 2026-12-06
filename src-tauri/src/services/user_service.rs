@@ -69,6 +69,7 @@ impl UserService {
             user.last_title = old.last_title;
             user.last_area_id = old.last_area_id;
             user.last_area_name = old.last_area_name.clone();
+            user.last_announcement = old.last_announcement;
         }
         config
             .data_mut()
@@ -173,6 +174,7 @@ fn build_user_config(
         last_title: String::new(),
         last_area_id: 0,
         last_area_name: vec![],
+        last_announcement: String::new(),
         level: nav["level_info"]["current_level"].as_u64().unwrap_or(0) as u32,
         follower: stat["follower"].as_u64().unwrap_or(0) as u32,
         following: stat["following"].as_u64().unwrap_or(0) as u32,

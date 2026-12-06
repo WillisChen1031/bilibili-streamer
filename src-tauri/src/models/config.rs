@@ -62,6 +62,8 @@ pub struct UserConfig {
     #[serde(default)]
     pub last_area_name: Vec<String>,
     #[serde(default)]
+    pub last_announcement: String,
+    #[serde(default)]
     pub level: u32,
     #[serde(default)]
     pub follower: u32,

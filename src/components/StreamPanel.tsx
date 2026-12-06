@@ -1,4 +1,4 @@
-import { Copy, X } from "lucide-react";
+import { Copy, RefreshCw, X } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { useEffect, useRef, useState } from "react";
 import { useLive, useUI, useUser } from "@/context/AppContext";
@@ -6,6 +6,8 @@ import {
 	getPartitions,
 	startLive,
 	stopLive,
+	syncRoomProfile,
+	updateAnnouncement,
 	updateArea,
 	updateTitle,
 } from "@/hooks/useTauri";
@@ -29,6 +31,10 @@ export default function StreamPanel() {
 	} = useLive();
 	const { addLog } = useUI();
 	const [title, setTitle] = useState(user?.last_title ?? "");
+	const [announcement, setAnnouncement] = useState(
+		user?.last_announcement ?? "",
+	);
+	const [syncing, setSyncing] = useState(false);
 	const [partitions, setPartitions] = useState<Record<string, string[]>>({});
 	const [parentArea, setParentArea] = useState("");
 	const [subArea, setSubArea] = useState("");
@@ -37,7 +43,9 @@ export default function StreamPanel() {
 
 	// Keep confirmed title/area in user context so remounting this panel (e.g. tab switch) doesn't revert to stale values.
 	const syncSavedStreamInfo = (
-		updates: Partial<Pick<UserConfig, "last_title" | "last_area_name">>,
+		updates: Partial<
+			Pick<UserConfig, "last_title" | "last_area_name" | "last_announcement">
+		>,
 	) => {
 		setUser((currentUser) =>
 			currentUser ? { ...currentUser, ...updates } : currentUser,
@@ -49,6 +57,10 @@ export default function StreamPanel() {
 			setTitle(user.last_title);
 		}
 	}, [user?.last_title]);
+
+	useEffect(() => {
+		setAnnouncement(user?.last_announcement ?? "");
+	}, [user?.last_announcement]);
 
 	useEffect(() => {
 		let cancelled = false;
@@ -165,6 +177,40 @@ export default function StreamPanel() {
 		}
 	};
 
+	const handleSyncRoom = async () => {
+		setSyncing(true);
+		try {
+			const profile = await syncRoomProfile();
+			setTitle(profile.title);
+			setAnnouncement(profile.announcement);
+			const [p, s] = profile.area_name;
+			if (p && s) {
+				setParentArea(p);
+				setSubArea(s);
+			}
+			syncSavedStreamInfo({
+				last_title: profile.title,
+				last_announcement: profile.announcement,
+				...(p && s ? { last_area_name: [p, s] } : {}),
+			});
+			addLog("已从直播间同步标题、分区和公告");
+		} catch (e) {
+			addLog(`同步直播间信息失败: ${e}`);
+		} finally {
+			setSyncing(false);
+		}
+	};
+
+	const handleUpdateAnnouncement = async () => {
+		try {
+			await updateAnnouncement(announcement);
+			syncSavedStreamInfo({ last_announcement: announcement });
+			addLog("主播公告已更新");
+		} catch (e) {
+			addLog(`更新公告失败: ${e}`);
+		}
+	};
+
 	const updateSavedTitle = async (nextTitle: string) => {
 		const savedTitle = nextTitle.trim();
 		await updateTitle(savedTitle);
@@ -220,9 +266,21 @@ export default function StreamPanel() {
 		<div className="flex-1 overflow-y-auto p-6 space-y-6">
 			{/* Title & Area */}
 			<section>
-				<h2 className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 mb-3">
-					直播信息
-				</h2>
+				<div className="flex items-center justify-between mb-3">
+					<h2 className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+						直播信息
+					</h2>
+					<button
+						type="button"
+						onClick={handleSyncRoom}
+						disabled={syncing}
+						title="从直播间读取当前的标题、分区和主播公告"
+						className="flex items-center gap-1 h-7 px-2 rounded-md text-[12px] text-stone-500 hover:text-stone-800 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition disabled:opacity-50"
+					>
+						<RefreshCw size={12} className={syncing ? "animate-spin" : ""} />
+						从直播间同步
+					</button>
+				</div>
 				<div className="space-y-4">
 					<div>
 						<label
@@ -292,6 +350,31 @@ export default function StreamPanel() {
 								onClick={handleUpdateArea}
 								disabled={!parentArea || !subArea}
 								className="h-9 px-4 rounded-lg bg-[#D4652A] text-white text-[13px] font-medium hover:opacity-90 transition disabled:opacity-50"
+							>
+								更新
+							</button>
+						</div>
+					</div>
+
+					<div>
+						<label
+							htmlFor="stream-announcement"
+							className="block text-[12px] font-medium text-stone-500 dark:text-stone-400 mb-1.5"
+						>
+							主播公告
+						</label>
+						<div className="flex gap-2 items-start">
+							<textarea
+								id="stream-announcement"
+								value={announcement}
+								onChange={(e) => setAnnouncement(e.target.value)}
+								rows={2}
+								className="flex-1 px-3 py-2 rounded-lg bg-stone-50 dark:bg-stone-900 border border-stone-200 dark:border-stone-800 text-[13px] resize-none focus:outline-none focus:ring-2 focus:ring-stone-400/30 transition"
+							/>
+							<button
+								type="button"
+								onClick={handleUpdateAnnouncement}
+								className="h-9 px-4 rounded-lg bg-[#D4652A] text-white text-[13px] font-medium hover:opacity-90 transition"
 							>
 								更新
 							</button>

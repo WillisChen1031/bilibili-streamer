@@ -1,4 +1,4 @@
-use crate::models::live::StartLiveResponse;
+use crate::models::live::{RoomProfile, StartLiveResponse};
 use crate::state::AppState;
 use anyhow::Result;
 
@@ -88,6 +88,27 @@ impl<'a> LiveSession<'a> {
         let mut session = self.state.session.lock().await;
         let mut live = self.state.live.lock().await;
         live.update_area(&self.state.api, &mut session, &mut config, p_name, s_name)
+            .await
+    }
+
+    pub async fn update_announcement(&self, content: &str) -> Result<()> {
+        let mut config = self.state.config.lock().await;
+        let session = self.state.session.lock().await;
+        crate::services::live_service::LiveService::update_announcement(
+            &self.state.api,
+            &session,
+            &mut config,
+            content,
+        )
+        .await
+    }
+
+    /// Pull the room's current title, area and announcement from Bilibili.
+    pub async fn sync_room_profile(&self) -> Result<RoomProfile> {
+        let mut config = self.state.config.lock().await;
+        let mut session = self.state.session.lock().await;
+        let mut live = self.state.live.lock().await;
+        live.sync_room_profile(&self.state.api, &mut session, &mut config)
             .await
     }
 

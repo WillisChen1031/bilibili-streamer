@@ -223,6 +223,8 @@ fn main() {
             bilibili_streamer_lib::commands::live::update_area,
             bilibili_streamer_lib::commands::live::start_live,
             bilibili_streamer_lib::commands::live::stop_live,
+            bilibili_streamer_lib::commands::live::update_announcement,
+            bilibili_streamer_lib::commands::live::sync_room_profile,
             bilibili_streamer_lib::commands::danmaku::start_danmaku_monitor,
             bilibili_streamer_lib::commands::danmaku::stop_danmaku_monitor,
             bilibili_streamer_lib::commands::danmaku::send_danmaku,

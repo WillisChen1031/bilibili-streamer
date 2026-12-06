@@ -1,5 +1,7 @@
-use crate::models::live::{PartitionMap, StartLiveResponse, StreamCodeData, StreamProtocol};
-use crate::services::bili_api::BiliApi;
+use crate::models::live::{
+    PartitionMap, RoomProfile, StartLiveResponse, StreamCodeData, StreamProtocol,
+};
+use crate::services::bili_api::{api_msg, BiliApi};
 use crate::services::config_store::ConfigStore;
 use crate::state::SessionState;
 use anyhow::Result;
@@ -28,7 +30,7 @@ impl LiveService {
         self.partition_map.clear();
         for area in data {
             let name = area["name"].as_str().unwrap_or("").to_string();
-            let mut sub_map = std::collections::HashMap::new();
+            let mut sub_map = indexmap::IndexMap::new();
             if let Some(list) = area["list"].as_array() {
                 for sub in list {
                     let sub_name = sub["name"].as_str().unwrap_or("").to_string();
@@ -76,7 +78,16 @@ impl LiveService {
             if self.partition_map.is_empty() {
                 self.refresh_partitions(api).await?;
             }
-            self.get_area_id(&p, &s).unwrap_or(DEFAULT_AREA_ID)
+            // Never silently fall back to a default area: the partition list
+            // may be stale, so refresh once and fail loudly if still unknown.
+            match self.get_area_id(p, s) {
+                Some(id) => id,
+                None => {
+                    self.refresh_partitions(api).await?;
+                    self.get_area_id(p, s)
+                        .ok_or_else(|| anyhow::anyhow!("无法识别分区: {} - {}", p, s))?
+                }
+            }
         } else {
             session.current_area_id.unwrap_or(DEFAULT_AREA_ID)
         };
@@ -109,7 +120,7 @@ impl LiveService {
         }
 
         if code != 0 {
-            let msg = res["message"].as_str().unwrap_or("开播失败").to_string();
+            let msg = api_msg(&res, "开播失败");
             return Ok(StartLiveResponse {
                 code: -1,
                 data: None,
@@ -173,7 +184,7 @@ impl LiveService {
 
         let res = api.stop_live(room_id_num, &csrf).await?;
         if res["code"].as_i64().unwrap_or(-1) != 0 {
-            return Err(anyhow::anyhow!("停播失败"));
+            return Err(anyhow::anyhow!("停播失败: {}", api_msg(&res, "未知错误")));
         }
         session.is_live = false;
         Ok(())
@@ -197,7 +208,7 @@ impl LiveService {
 
         let res = api.update_title(room_id_num, title, &csrf).await?;
         if res["code"].as_i64().unwrap_or(-1) != 0 {
-            return Err(anyhow::anyhow!("更新标题失败"));
+            return Err(anyhow::anyhow!("{}", api_msg(&res, "更新标题失败")));
         }
 
         if let Some(uid) = session.uid {
@@ -236,7 +247,7 @@ impl LiveService {
 
         let res = api.update_area(room_id_num, area_id, &csrf).await?;
         if res["code"].as_i64().unwrap_or(-1) != 0 {
-            return Err(anyhow::anyhow!("更新分区失败"));
+            return Err(anyhow::anyhow!("{}", api_msg(&res, "更新分区失败")));
         }
 
         session.current_area_id = Some(area_id);
@@ -251,5 +262,96 @@ impl LiveService {
             config.save()?;
         }
         Ok(())
+    }
+
+    pub async fn update_announcement(
+        api: &BiliApi,
+        session: &SessionState,
+        config: &mut ConfigStore,
+        content: &str,
+    ) -> Result<()> {
+        let room_id = session
+            .room_id
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("未登录"))?;
+        let room_id_num = room_id.parse::<u64>()?;
+        let uid = session.uid.ok_or_else(|| anyhow::anyhow!("未登录"))?;
+        let csrf = session
+            .csrf
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("未获取CSRF"))?;
+
+        let res = api
+            .update_room_news(room_id_num, uid, content, &csrf)
+            .await?;
+        if res["code"].as_i64().unwrap_or(-1) != 0 {
+            return Err(anyhow::anyhow!("{}", api_msg(&res, "更新公告失败")));
+        }
+
+        if let Some(user) = config.data_mut().users.get_mut(&uid.to_string()) {
+            user.last_announcement = content.to_string();
+        }
+        config.save()?;
+        Ok(())
+    }
+
+    /// Read the room's current title, area and announcement from Bilibili
+    /// and store them as the user's last-used values.
+    pub async fn sync_room_profile(
+        &mut self,
+        api: &BiliApi,
+        session: &mut SessionState,
+        config: &mut ConfigStore,
+    ) -> Result<RoomProfile> {
+        let room_id = session
+            .room_id
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("未登录"))?;
+        let room_id_num = room_id.parse::<u64>()?;
+        let uid = session.uid.ok_or_else(|| anyhow::anyhow!("未登录"))?;
+
+        let info = api.get_room_info(room_id_num).await?;
+        if info["code"].as_i64().unwrap_or(-1) != 0 {
+            return Err(anyhow::anyhow!("{}", api_msg(&info, "获取直播间信息失败")));
+        }
+        let room = &info["data"];
+        let mut profile = RoomProfile {
+            title: room["title"].as_str().unwrap_or("").to_string(),
+            ..Default::default()
+        };
+        let area_id = room["area_id"]
+            .as_u64()
+            .or_else(|| room["area_id"].as_str().and_then(|s| s.parse().ok()))
+            .filter(|id| *id > 0);
+        let parent = room["parent_area_name"].as_str().unwrap_or("");
+        let area = room["area_name"].as_str().unwrap_or("");
+        if !parent.is_empty() && !area.is_empty() {
+            profile.area_name = vec![parent.to_string(), area.to_string()];
+        }
+
+        // The announcement is optional: a failure here should not hide the
+        // title/area we already have.
+        match api.get_room_news(room_id_num, uid).await {
+            Ok(news) if news["code"].as_i64() == Some(0) => {
+                profile.announcement = news["data"]["content"].as_str().unwrap_or("").to_string();
+            }
+            Ok(news) => tracing::warn!("获取主播公告失败: {}", api_msg(&news, "未知错误")),
+            Err(e) => tracing::warn!("获取主播公告失败: {}", e),
+        }
+
+        if let Some(id) = area_id {
+            session.current_area_id = Some(id);
+            session.current_area_names = profile.area_name.clone();
+        }
+        if let Some(user) = config.data_mut().users.get_mut(&uid.to_string()) {
+            user.last_title = profile.title.clone();
+            user.last_announcement = profile.announcement.clone();
+            if let Some(id) = area_id {
+                user.last_area_id = id;
+                user.last_area_name = profile.area_name.clone();
+            }
+        }
+        config.save()?;
+        Ok(profile)
     }
 }

@@ -1,13 +1,14 @@
+use crate::models::live::RoomProfile;
 use crate::models::live::StartLiveResponse;
 use crate::services::live_session::LiveSession;
 use crate::state::AppState;
-use std::collections::HashMap;
+use indexmap::IndexMap;
 use tauri::State;
 
 #[tauri::command]
 pub async fn get_partitions(
     state: State<'_, AppState>,
-) -> Result<HashMap<String, Vec<String>>, String> {
+) -> Result<IndexMap<String, Vec<String>>, String> {
     let mut live = state.live.lock().await;
     if live.get_partitions().is_empty() {
         live.refresh_partitions(&state.api)
@@ -15,7 +16,7 @@ pub async fn get_partitions(
             .map_err(|e| e.to_string())?;
     }
     let raw = live.get_partitions();
-    let mut result = HashMap::with_capacity(raw.len());
+    let mut result = IndexMap::with_capacity(raw.len());
     for (parent, subs) in raw {
         result.insert(parent, subs.into_keys().collect());
     }
@@ -58,6 +59,25 @@ pub async fn start_live(
 pub async fn stop_live(state: State<'_, AppState>) -> Result<(), String> {
     LiveSession::new(&state)
         .stop_live()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn update_announcement(
+    content: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    LiveSession::new(&state)
+        .update_announcement(&content)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn sync_room_profile(state: State<'_, AppState>) -> Result<RoomProfile, String> {
+    LiveSession::new(&state)
+        .sync_room_profile()
         .await
         .map_err(|e| e.to_string())
 }

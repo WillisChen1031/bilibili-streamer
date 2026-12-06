@@ -6,6 +6,7 @@ import type {
 	LoginResult,
 	PartitionMap,
 	QrCodeData,
+	RoomProfile,
 	StartLiveResponse,
 	UserConfig,
 } from "@/types/api";
@@ -100,6 +101,14 @@ export async function updateTitle(title: string): Promise<void> {
 
 export async function updateArea(pName: string, sName: string): Promise<void> {
 	return await invoke("update_area", { pName, sName });
+}
+
+export async function updateAnnouncement(content: string): Promise<void> {
+	return await invoke("update_announcement", { content });
+}
+
+export async function syncRoomProfile(): Promise<RoomProfile> {
+	return await invoke("sync_room_profile");
 }
 
 export async function startLive(

@@ -36,6 +36,7 @@ impl AuthService {
                 last_title: String::new(),
                 last_area_id: 0,
                 last_area_name: vec![],
+                last_announcement: String::new(),
                 level: 0,
                 follower: 0,
                 following: 0,

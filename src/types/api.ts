@@ -7,6 +7,7 @@ export interface UserConfig {
 	last_title: string;
 	last_area_id: number;
 	last_area_name: string[];
+	last_announcement?: string;
 	level: number;
 	follower: number;
 	following: number;
@@ -55,6 +56,12 @@ export interface DanmakuMessage {
 export interface AppConfig {
 	min_to_tray: boolean;
 	disable_dmabuf_renderer: boolean | null;
+}
+
+export interface RoomProfile {
+	title: string;
+	area_name: string[];
+	announcement: string;
 }
 
 export type PartitionMap = Record<string, string[]>;

@@ -194,6 +194,54 @@ impl BiliApi {
     }
 
     // --- 直播控制 ---
+    pub async fn get_room_info(&self, room_id: u64) -> Result<Value> {
+        self.request(
+            "GET",
+            "https://api.live.bilibili.com/room/v1/Room/get_info",
+            Some(HashMap::from([(
+                "room_id".to_string(),
+                room_id.to_string(),
+            )])),
+            None,
+        )
+        .await
+    }
+
+    pub async fn get_room_news(&self, room_id: u64, uid: u64) -> Result<Value> {
+        self.request(
+            "GET",
+            "https://api.live.bilibili.com/xlive/app-blink/v1/index/getRoomNews",
+            Some(HashMap::from([
+                ("room_id".to_string(), room_id.to_string()),
+                ("uid".to_string(), uid.to_string()),
+            ])),
+            None,
+        )
+        .await
+    }
+
+    pub async fn update_room_news(
+        &self,
+        room_id: u64,
+        uid: u64,
+        content: &str,
+        csrf: &str,
+    ) -> Result<Value> {
+        let mut data = HashMap::new();
+        data.insert("room_id".to_string(), room_id.to_string());
+        data.insert("uid".to_string(), uid.to_string());
+        data.insert("content".to_string(), content.to_string());
+        data.insert("csrf_token".to_string(), csrf.to_string());
+        data.insert("csrf".to_string(), csrf.to_string());
+        self.request(
+            "POST",
+            "https://api.live.bilibili.com/xlive/app-blink/v1/index/updateRoomNews",
+            None,
+            Some(data),
+        )
+        .await
+    }
+
     pub async fn get_area_list(&self) -> Result<Value> {
         self.request(
             "GET",
@@ -588,5 +636,39 @@ mod tests {
         let snapshot = api.cookie_str();
         assert!(!snapshot.contains("bili_jct"));
         assert!(snapshot.contains("SESSDATA=sess2"));
+    }
+}
+
+/// Human-readable error text from a Bilibili JSON response (`message` or
+/// `msg`), falling back to `fallback` when the API gave none.
+pub fn api_msg(res: &Value, fallback: &str) -> String {
+    for key in ["message", "msg"] {
+        if let Some(m) = res[key].as_str() {
+            let m = m.trim();
+            if !m.is_empty() && m != "0" {
+                return m.to_string();
+            }
+        }
+    }
+    fallback.to_string()
+}
+
+#[cfg(test)]
+mod api_msg_tests {
+    use super::api_msg;
+    use serde_json::json;
+
+    #[test]
+    fn api_msg_prefers_message_then_msg() {
+        assert_eq!(
+            api_msg(&json!({"code": 1, "message": "标题含敏感词"}), "x"),
+            "标题含敏感词"
+        );
+        assert_eq!(
+            api_msg(&json!({"code": 1, "message": "", "msg": "参数错误"}), "x"),
+            "参数错误"
+        );
+        assert_eq!(api_msg(&json!({"code": 1, "message": "0"}), "失败"), "失败");
+        assert_eq!(api_msg(&json!({"code": 1}), "失败"), "失败");
     }
 }

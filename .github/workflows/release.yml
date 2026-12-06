@@ -56,6 +56,8 @@ jobs:
       matrix:
         include:
           - platform: 'macos-latest'
+            args: '--target aarch64-apple-darwin'
+          - platform: 'macos-latest'
             args: '--target universal-apple-darwin'
           - platform: 'ubuntu-22.04'
             args: ''
@@ -88,8 +90,6 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: 'Bilibili-Streamer ${{ github.ref_name }}'
@@ -97,9 +97,12 @@ jobs:
             ## Bilibili-Streamer ${{ github.ref_name }}
 
             ### Downloads
-            - **macOS** (Intel & Apple Silicon): `.dmg`
+            - **macOS Apple Silicon（M 系列，推荐）**: `*_aarch64.dmg`
+            - **macOS 通用版（Intel & Apple Silicon）**: `*_universal.dmg`
             - **Windows**: `.msi` installer
             - **Linux**: `.AppImage`
+
+            > **macOS:** 应用未经 Apple 公证，首次打开若提示无法验证开发者，请到「系统设置 → 隐私与安全性」点「仍要打开」，或执行 `xattr -dr com.apple.quarantine /Applications/Bilibili-Streamer.app`。
 
             > **Windows users:** If SmartScreen shows a warning, click "More info" → "Run anyway". This is normal for unsigned open-source software.
           releaseDraft: false

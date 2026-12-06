@@ -1,5 +1,5 @@
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct StreamCodeData {
@@ -14,7 +14,15 @@ pub struct StreamProtocol {
     pub code: String,
 }
 
-pub type PartitionMap = HashMap<String, HashMap<String, u64>>;
+/// Ordered so the UI shows partitions in the same order as Bilibili does.
+pub type PartitionMap = IndexMap<String, IndexMap<String, u64>>;
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct RoomProfile {
+    pub title: String,
+    pub area_name: Vec<String>,
+    pub announcement: String,
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct StartLiveResponse {
