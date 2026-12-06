@@ -1,67 +1,112 @@
 name: Release Bilibili-Streamer
 
+# Releases are cut automatically when the version in tauri.conf.json changes on
+# master (or when a v* tag is pushed, or on manual dispatch). The release is
+# created once up front, then each platform job uploads its bundles to it.
 on:
   push:
+    branches:
+      - master
+    paths:
+      - 'src-tauri/tauri.conf.json'
+      - '.github/workflows/release.yml'
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+*'
+  workflow_dispatch:
 
 jobs:
-  check-version:
-    name: Verify Version
+  prepare:
+    name: Verify version & create release
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      release_id: ${{ steps.release.outputs.release_id }}
+      skip: ${{ steps.release.outputs.skip }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Check version consistency
+        id: version
         run: |
-          TAG=${GITHUB_REF_NAME#v}
           PKG=$(jq -r '.version' package.json)
           TAURI=$(jq -r '.version' src-tauri/tauri.conf.json)
           CARGO=$(grep '^version' src-tauri/Cargo.toml | head -1 | sed 's/version = "\(.*\)"/\1/')
-
-          echo "tag:     v$TAG"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="v${TAURI}"
+          fi
+          echo "tag:     $TAG"
           echo "package: $PKG"
           echo "tauri:   $TAURI"
           echo "cargo:   $CARGO"
 
           FAILED=0
-          if [ "$TAG" != "$PKG" ]; then
-            echo "::error::package.json version ($PKG) does not match tag (v$TAG)"
-            FAILED=1
-          fi
-          if [ "$TAG" != "$TAURI" ]; then
-            echo "::error::tauri.conf.json version ($TAURI) does not match tag (v$TAG)"
-            FAILED=1
-          fi
-          if [ "$TAG" != "$CARGO" ]; then
-            echo "::error::Cargo.toml version ($CARGO) does not match tag (v$TAG)"
-            FAILED=1
-          fi
-
+          for V in "$PKG" "$TAURI" "$CARGO"; do
+            if [ "v$V" != "$TAG" ]; then FAILED=1; fi
+          done
           if [ "$FAILED" = "1" ]; then
-            echo ""
-            echo "Please update version in package.json, src-tauri/tauri.conf.json, and src-tauri/Cargo.toml before pushing the tag."
+            echo "::error::Versions in package.json / tauri.conf.json / Cargo.toml must all match $TAG"
             exit 1
           fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
-          echo "All versions match. Proceeding to build."
+      - name: Create release if missing
+        id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF_TYPE}" = "branch" ]; then
+              echo "Release $TAG already exists; nothing to do."
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          else
+            cat > notes.md <<NOTES
+          ## Bilibili-Streamer ${TAG}
+
+          ### 下载
+          - **macOS Apple Silicon（M 系列，推荐）**: \`*_aarch64.dmg\`
+          - **macOS 通用版（Intel & Apple Silicon）**: \`*_universal.dmg\`
+          - **Windows**: \`.msi\` / \`.exe\`
+          - **Linux**: \`.AppImage\`
+
+          > **macOS:** 应用未经 Apple 公证。首次打开若提示无法验证开发者，请到「系统设置 → 隐私与安全性」点「仍要打开」，或执行 \`xattr -dr com.apple.quarantine /Applications/Bilibili-Streamer.app\`。
+          >
+          > **Windows:** 若 SmartScreen 提示风险，点击「更多信息 → 仍要运行」。
+          NOTES
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Bilibili-Streamer $TAG" --notes-file notes.md
+          fi
+          ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .id)
+          echo "release_id=$ID" >> "$GITHUB_OUTPUT"
+          echo "skip=false" >> "$GITHUB_OUTPUT"
 
   build:
-    name: Build on ${{ matrix.platform }}
-    needs: check-version
+    name: Build ${{ matrix.name }}
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
     permissions:
       contents: write
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: 'macos-latest'
+          - name: 'macOS Apple Silicon'
+            platform: 'macos-latest'
             args: '--target aarch64-apple-darwin'
-          - platform: 'macos-latest'
+          - name: 'macOS Universal'
+            platform: 'macos-latest'
             args: '--target universal-apple-darwin'
-          - platform: 'ubuntu-22.04'
+          - name: 'Linux'
+            platform: 'ubuntu-22.04'
             args: ''
-          - platform: 'windows-latest'
+          - name: 'Windows'
+            platform: 'windows-latest'
             args: ''
 
     runs-on: ${{ matrix.platform }}
@@ -75,7 +120,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - name: Add macOS Rust targets
-        if: matrix.platform == 'macos-latest'
+        if: startsWith(matrix.platform, 'macos')
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
       - name: Install Linux dependencies
@@ -91,20 +136,5 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: 'Bilibili-Streamer ${{ github.ref_name }}'
-          releaseBody: |
-            ## Bilibili-Streamer ${{ github.ref_name }}
-
-            ### Downloads
-            - **macOS Apple Silicon（M 系列，推荐）**: `*_aarch64.dmg`
-            - **macOS 通用版（Intel & Apple Silicon）**: `*_universal.dmg`
-            - **Windows**: `.msi` installer
-            - **Linux**: `.AppImage`
-
-            > **macOS:** 应用未经 Apple 公证，首次打开若提示无法验证开发者，请到「系统设置 → 隐私与安全性」点「仍要打开」，或执行 `xattr -dr com.apple.quarantine /Applications/Bilibili-Streamer.app`。
-
-            > **Windows users:** If SmartScreen shows a warning, click "More info" → "Run anyway". This is normal for unsigned open-source software.
-          releaseDraft: false
-          prerelease: false
+          releaseId: ${{ needs.prepare.outputs.release_id }}
           args: ${{ matrix.args }}
